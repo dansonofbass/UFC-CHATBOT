@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { candidates, type understand } from './understanding';
+import { recognizeFighterName } from './fighter-name-index';
 import { envelope, fighterSchema, identitySchema, type Fighter } from './schemas';
 import { ProviderError } from './ufcalendar';
 
@@ -42,24 +43,27 @@ export async function resolveFighterEvidence(
   const names = plan.subjects.length ? plan.subjects : plan.subject ? [plan.subject] : [];
   for (const name of names.slice(0, 3)) {
     if (candidates(name, selected).length) continue;
+    // Canonical names come from a names-only index. Never reuse index row
+    // numbers as provider fighter IDs or treat index entries as verified facts.
+    const lookupName = recognizeFighterName(name)?.name || name;
     try {
       let result = await get(
-        `/fighters?org=ufc&q=${encodeURIComponent(name)}&limit=10`,
+        `/fighters?org=ufc&q=${encodeURIComponent(lookupName)}&limit=10`,
         envelope(z.array(identitySchema)),
       );
-      let ranked = candidates(name, result.data);
+      let ranked = candidates(lookupName, result.data);
       // A provider may require correctly spelled search terms. If a full-name
       // search finds no confident match, retry with one substantial name token,
       // then rank returned identities against the ORIGINAL full name.
       // Never treat a shared first name alone as verified identification.
-      if (!ranked.length && name.trim().split(/\s+/).length >= 2) {
-        const token = name.trim().split(/\s+/).find((part) => part.length >= 4);
+      if (!ranked.length && lookupName.trim().split(/\s+/).length >= 2) {
+        const token = lookupName.trim().split(/\s+/).find((part) => part.length >= 4);
         if (token) {
           result = await get(
             `/fighters?org=ufc&q=${encodeURIComponent(token)}&limit=10`,
             envelope(z.array(identitySchema)),
           );
-          ranked = candidates(name, result.data).filter((m) => m.confidence >= 0.9);
+          ranked = candidates(lookupName, result.data).filter((m) => m.confidence >= 0.9);
         }
       }
       const matches = ranked[0]?.confidence >= 0.9
