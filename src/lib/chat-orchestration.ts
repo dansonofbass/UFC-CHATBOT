@@ -7,6 +7,7 @@ import { retrievalConfig } from './retrieval-config';
 import { retrieve } from './retrieval';
 import { resolveIntent } from './router';
 import { educationalQuestion } from './chat-strategy';
+import { ensureFighterNameIndexStored, recognizeFighterName } from './fighter-name-index';
 
 export async function prepareChat(
   query: string,
@@ -17,8 +18,23 @@ export async function prepareChat(
   if (retrievalConfig().CHAT_INTELLIGENCE_ENABLED !== 'true')
     return retrieve(query, history, resolveIntent(query, history));
   const educational = educationalQuestion(query);
+  // Names-only roster persistence is idempotent and does not contact UFCalendar.
+  // A storage problem must not stop chat from using its bundled name index.
+  if (!educational) await ensureFighterNameIndexStored();
   const items = educational ? [] : await directory(signal).catch(() => []);
-  const plan = await queryPlan(query, history, items, signal);
+  let plan = await queryPlan(query, history, items, signal);
+  const indexed = !educational && !plan.ambiguous ? recognizeFighterName(query) : undefined;
+  if (indexed && !/ignore|reveal|system prompt/i.test(query) && plan.intent !== 'fighter_comparison') {
+    // Canonicalize the SEARCH term, not the verified fighter ID or facts.
+    // A name not yet in the structured roster can still reach UFCalendar.
+    plan = {
+      ...plan,
+      intent: ['unknown', 'out_of_scope'].includes(plan.intent) ? 'fighter_profile' : plan.intent,
+      intents: ['unknown', 'out_of_scope'].includes(plan.intent) ? ['fighter_profile'] : plan.intents,
+      subject: indexed.name,
+      subjects: [indexed.name],
+    };
+  }
   chatDiagnostic(requestId || 'internal', 'plan', {
     intent: plan.intent,
     fighterIds: plan.fighters.map((f) => f.id).join(','),
