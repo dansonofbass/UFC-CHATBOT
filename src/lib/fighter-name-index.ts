@@ -25,16 +25,16 @@ export function recognizeFighterName(input: string): { name: string; source: str
   if (best && best.confidence >= 0.9 &&
       !found.slice(1).some((f) => best.confidence - f.confidence < 0.06))
     return { name: best.fighter.name, source: best.fighter.referenceUrl };
-  // A single-name query such as "Merab" must resolve only when that exact
-  // first name or surname identifies ONE roster entry. Never guess among ties.
-  const normalized = normalize(input);
-  if (!/^[\\p{L}]{4,}$/u.test(normalized)) return;
-  const exactTokens = roster.filter((fighter) =>
-    normalize(fighter.name).split(' ').includes(normalized) ||
-    normalize(fighter.slug).split(' ').includes(normalized),
-  );
-  return exactTokens.length === 1
-    ? { name: exactTokens[0].name, source: exactTokens[0].referenceUrl }
+  // A short single-name mention is accepted ONLY when the token belongs to
+  // exactly one roster entry. This also supports natural queries such as
+  // "tell me about merab records" without a per-fighter hardcoded rule.
+  const words = normalize(input).split(' ').filter((word) => word.length >= 5);
+  const matches = roster.filter((fighter) => {
+    const tokens = normalize(fighter.name).split(' ');
+    return words.some((word) => tokens.includes(word));
+  });
+  return matches.length === 1
+    ? { name: matches[0].name, source: matches[0].referenceUrl }
     : undefined;
 }
 
