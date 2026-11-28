@@ -1,6 +1,6 @@
 import fighterIndex from '@/data/ufc-name-index.json';
 import { db } from './db';
-import { candidates, type Identity } from './understanding';
+import { candidates, normalize, type Identity } from './understanding';
 
 // This is a name/identity hint only. Its numeric IDs are local row indexes,
 // NEVER UFCalendar fighter IDs. Do not pass these objects to the evidence layer.
@@ -22,10 +22,20 @@ export function recognizeFighterName(input: string): { name: string; source: str
   if (input.trim().length < 5 || input.length > 130) return;
   const found = candidates(input, roster);
   const best = found[0];
-  if (!best || best.confidence < 0.9) return;
-  // Names with similar scores (including identical first/surnames) are ambiguous.
-  if (found.slice(1).some((f) => best.confidence - f.confidence < 0.06)) return;
-  return { name: best.fighter.name, source: best.fighter.referenceUrl };
+  if (best && best.confidence >= 0.9 &&
+      !found.slice(1).some((f) => best.confidence - f.confidence < 0.06))
+    return { name: best.fighter.name, source: best.fighter.referenceUrl };
+  // A single-name query such as "Merab" must resolve only when that exact
+  // first name or surname identifies ONE roster entry. Never guess among ties.
+  const normalized = normalize(input);
+  if (!/^[\\p{L}]{4,}$/u.test(normalized)) return;
+  const exactTokens = roster.filter((fighter) =>
+    normalize(fighter.name).split(' ').includes(normalized) ||
+    normalize(fighter.slug).split(' ').includes(normalized),
+  );
+  return exactTokens.length === 1
+    ? { name: exactTokens[0].name, source: exactTokens[0].referenceUrl }
+    : undefined;
 }
 
 // One-time, idempotent persistence of names into the existing private Supabase
