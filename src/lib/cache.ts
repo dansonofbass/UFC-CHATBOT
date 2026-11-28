@@ -14,7 +14,8 @@ export async function cachedEvidence(
     createHash('sha256')
       .update(
         JSON.stringify({
-          version: 4,
+          version: 5,
+          environment: process.env.VERCEL_ENV || 'development',
           query,
           history,
           config: {

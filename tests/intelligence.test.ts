@@ -165,8 +165,9 @@ describe('intelligent evidence pipeline — synthetic integrations', () => {
   });
   it('does not let the model reinterpret profile statistics or null record counts', async () => {
     const r = await intelligentRetrieve('Who is Jon Jons?', [], [jon], signal());
-    expect(r.deterministic).toContain('Jon Jones');
-    expect(r.deterministic).not.toContain('no-contests');
+    expect(r.deterministic).toBeUndefined();
+    expect(r.text).toContain('Jon Jones');
+    expect(r.text).not.toContain('no-contests');
     expect(r.text).not.toContain('slpm');
   });
   it('returns a deterministic scoped record with human-facing sources', async () => {
@@ -190,14 +191,29 @@ describe('intelligent evidence pipeline — synthetic integrations', () => {
       .mockResolvedValueOnce({ data: jon });
     const r = await intelligentRetrieve('Who is Jon Jons?', [], [], signal());
     expect(r.text).toContain('Jon Jones');
-    expect(request.mock.calls[0][0]).toContain('/fighters?org=ufc&q=Jon%20Jons');
-    expect(request.mock.calls[1][0]).toBe('/fighters/1');
+    expect(request.mock.calls[0][0]).toContain('/fighters?org=ufc&q=Jon%20Jones');
+    expect(request.mock.calls[1][0]).toBe('/fighters/1?include=credentials');
+  });
+  it('resolves a typo in an unimported fighter by a verified secondary provider lookup', async () => {
+    vi.stubEnv('CHAT_LIVE_RETRIEVAL_ENABLED', 'true');
+    const ilia = { ...jon, id: 111, name: 'Ilia Topuria', slug: 'ilia-topuria' };
+    request
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({ data: [{ id: ilia.id, name: ilia.name, slug: ilia.slug }] })
+      .mockResolvedValueOnce({ data: ilia });
+    const result = await intelligentRetrieve('tell me everything about ilia tuporia', [], [], signal());
+    expect(result.text).toContain('Ilia Topuria');
+    expect(request.mock.calls.map((call) => call[0])).toEqual([
+      '/fighters?org=ufc&q=Ilia%20Topuria&limit=10',
+      '/fighters?org=ufc&q=Ilia&limit=10',
+      '/fighters/111?include=credentials',
+    ]);
   });
   it('uses completed event details for recent results', async () => {
     vi.stubEnv('CHAT_LIVE_RETRIEVAL_ENABLED', 'true');
     request
       .mockResolvedValueOnce({ data: [event] })
-      .mockResolvedValueOnce({ data: { ...event, card: [] } });
+      .mockResolvedValueOnce({ data: { ...event, card: [] }, meta: {} });
     const r = await intelligentRetrieve('What happened at the latest UFC event?', [], [], signal());
     expect(request.mock.calls.map((c) => c[0])).toEqual([
       '/events?org=ufc&status=completed&order=desc&limit=1',
@@ -231,8 +247,10 @@ describe('intelligent evidence pipeline — synthetic integrations', () => {
   });
   it('does not mistake missing data for fighter nonexistence', async () => {
     const r = await intelligentRetrieve('Tell me about Unknown Fighter', [], [], signal());
-    expect(r.deterministic).toContain('confirm the spelling');
-    expect(r.deterministic).not.toContain('does not exist');
+    expect(r.deterministic).toBeUndefined();
+    expect(r.text).toContain('general_unsourced_fighter_overview');
+    expect(r.text).toContain('USER_SUPPLIED_NAME: "Unknown"');
+    expect(r.citations).toEqual([]);
   });
   it('asks for clarification before retrieving conflicting identities', async () => {
     const r = await intelligentRetrieve(

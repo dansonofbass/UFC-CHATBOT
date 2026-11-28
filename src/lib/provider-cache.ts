@@ -6,6 +6,7 @@ const snapshot = z.object({
   value: z.unknown(),
   fetched_at: z.string(),
   source_updated_at: z.string().nullable(),
+  ttl_ms: z.number().positive().optional(),
 });
 type Snapshot = z.infer<typeof snapshot>;
 const memory = new Map<string, Snapshot>();
@@ -15,8 +16,9 @@ export function clearProviderCache() {
   pending.clear();
 }
 export function providerTtl(path: string) {
-  if (/\/history|\/fights\/\d+/.test(path)) return 7 * 86400000;
-  if (/\/fighters\?/.test(path)) return 7 * 86400000;
+  if (/\/history/.test(path)) return 15 * 60000;
+  if (/\/fights\/\d+/.test(path)) return 7 * 86400000;
+  if (/\/fighters\?/.test(path)) return 3600000;
   if (/\/fighters\//.test(path)) return 86400000;
   return 15 * 60000;
 }
@@ -30,7 +32,7 @@ export async function cachedProvider<T>(
   signal: AbortSignal,
 ): Promise<T> {
   signal.throwIfAborted();
-  const key = `provider:v1:${createHash('sha256').update(path).digest('hex')}`;
+  const key = `provider:v2:${process.env.VERCEL_ENV || 'development'}:${createHash('sha256').update(path).digest('hex')}`;
   const client = db(true);
   let prior = memory.get(key);
   if (!prior && client) {
@@ -48,7 +50,7 @@ export async function cachedProvider<T>(
   }
   const valid = prior && schema.safeParse(prior.value);
   const age = prior ? Date.now() - Date.parse(prior.fetched_at) : Infinity;
-  if (valid?.success && age >= 0 && age < providerTtl(path)) return valid.data;
+  if (valid?.success && age >= 0 && age < (prior?.ttl_ms ?? providerTtl(path))) return valid.data;
   let work = pending.get(key);
   if (!work) {
     work = (async () => {
@@ -58,7 +60,9 @@ export async function cachedProvider<T>(
         raw && typeof raw === 'object' && 'meta' in raw
           ? { ...raw, meta: { ...(raw as { meta: object }).meta, fetched_at } }
           : raw;
-      const row = { value, fetched_at: new Date().toISOString(), source_updated_at: null };
+      const empty = raw && typeof raw === 'object' && 'data' in raw && Array.isArray(raw.data) && raw.data.length === 0;
+      const ttl_ms = empty ? 15000 : providerTtl(path);
+      const row = { value, fetched_at: new Date().toISOString(), source_updated_at: null, ttl_ms };
       if (memory.size >= 256) memory.delete(memory.keys().next().value!);
       memory.set(key, row);
       if (client) {
@@ -68,7 +72,7 @@ export async function cachedProvider<T>(
             .upsert({
               key,
               response: row,
-              expires_at: new Date(Date.now() + providerTtl(path)).toISOString(),
+              expires_at: new Date(Date.now() + ttl_ms).toISOString(),
             });
         } catch {
           /* Answer using the validated network result. */
@@ -95,7 +99,7 @@ export async function cachedProvider<T>(
         (error) => {
           if (signal.aborted) return reject(signal.reason);
           // A bounded historical snapshot is usable during an outage; callers must retain its date.
-          if (valid?.success && age >= 0 && age < 30 * 86400000) resolve(valid.data);
+          if (valid?.success && /\/history(?:\?|$)/.test(path) && age >= 0 && age < 30 * 86400000) resolve(valid.data);
           else reject(error);
         },
       )

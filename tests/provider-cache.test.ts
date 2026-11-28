@@ -24,14 +24,14 @@ it('refreshes expired snapshots and retains the actual fetched date during an ou
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-11-01'));
   const first = await cachedProvider(
-    '/fighters/123',
+    '/fighters/123/history',
     schema,
     async () => ({ data: 'dated', meta: {} }),
     signal(),
   );
-  vi.setSystemTime(new Date('2026-11-03'));
+  vi.setSystemTime(new Date('2026-11-10'));
   const load = vi.fn().mockRejectedValue(new Error('outage'));
-  const stale = await cachedProvider('/fighters/123', schema, load, signal());
+  const stale = await cachedProvider('/fighters/123/history', schema, load, signal());
   expect(load).toHaveBeenCalledTimes(1);
   expect(stale.meta.fetched_at).toBe(first.meta.fetched_at);
   expect(stale.data).toBe('dated');

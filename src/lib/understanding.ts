@@ -27,7 +27,18 @@ function distance(a: string, b: string) {
   return row[b.length];
 }
 export function candidates<T extends Identity>(text: string, directory: T[]) {
+  const parts = text.split(/\b(?:and|versus|vs|with)\b/i);
+  if (parts.length > 1) {
+    const merged = new Map<number, { fighter: T; confidence: number }>();
+    for (const part of parts) for (const match of candidates(part, directory)) {
+      if ((merged.get(match.fighter.id)?.confidence || 0) < match.confidence)
+        merged.set(match.fighter.id, match);
+    }
+    return [...merged.values()].sort((a, b) => b.confidence - a.confidence);
+  }
   const words = normalize(text).split(' ').slice(0, 100);
+  const noise = new Set('tell me everything all more about give who did does is what are the a an of for records record mma ufc fighter profile history stats statistics last latest next fight fights compare that with and versus vs his her their takedown striking significant strikes won wins losses career please'.split(' '));
+  const nameWords = words.filter((word) => !noise.has(word));
   return directory
     .flatMap((f) => {
       let confidence = 0;
@@ -46,19 +57,27 @@ export function candidates<T extends Identity>(text: string, directory: T[]) {
         const tokens = name.split(' ');
         // A clearly named fighter may be referenced by one given name or surname.
         // Preserve ambiguity when multiple roster entries share that token.
-        if (tokens.length >= 2 && words.some((w) => w.length >= 4 && tokens.some((t) => t === w))) {
+        if (tokens.length >= 2 && nameWords.length === 1 && nameWords[0].length >= 4 && tokens.includes(nameWords[0])) {
           confidence = Math.max(confidence, 0.86);
         }
         // Full multi-token fuzzy matching keeps small spelling errors tolerable.
         if (tokens.length < 2) continue;
         for (let i = 0; i <= words.length - tokens.length; i++) {
           const window = words.slice(i, i + tokens.length);
+          if (window.some((word) => noise.has(word))) continue;
+          if ([...window].sort().join(' ') === [...tokens].sort().join(' ')) {
+            confidence = 1;
+            continue;
+          }
           if (window.some((w, j) => w[0] !== tokens[j][0])) continue;
           const edits = distance(window.join(' '), name);
-          if (edits <= 2)
+          const tolerance = name.length >= 13 ? 3 : 2;
+          if (edits <= tolerance)
             confidence = Math.max(
               confidence,
-              1 - edits / Math.max(name.length, window.join(' ').length),
+              // A close multi-word match is stronger than an incidental shared
+              // first name, even when the surname contains two small typos.
+              edits === 0 ? 1 : edits === 1 ? 0.96 : edits === 2 ? 0.92 : 0.9,
             );
         }
       }
@@ -127,6 +146,10 @@ export function understand<T extends Identity>(query: string, history: Message[]
   // An exact full identity outranks incidental shared-name tokens. Keep ties ambiguous.
   if (!multiple && matches[0]?.confidence === 1)
     matches = matches.filter((m) => m.confidence === 1);
+  // Prefer a unique near-exact full-name match over weak shared first-name/surname matches.
+  // Keep genuinely tied or close candidates ambiguous rather than guessing.
+  if (!multiple && matches[0] && matches[0].confidence >= 0.9)
+    matches = matches.filter((m) => matches[0].confidence - m.confidence < 0.06);
   const ambiguous = matches.length > 1 && !multiple;
   const selected = ambiguous ? [] : matches.slice(0, 3).map((m) => m.fighter);
   const eventSubject =
@@ -188,7 +211,7 @@ export function understand<T extends Identity>(query: string, history: Message[]
   const subject =
     query
       .match(
-        /(?:who is|tell me about|about|records? of|records? for|records? does|profile of|stats of|stats for)\s+([\p{L}'’ -]{3,65})/iu,
+        /(?:who is|tell me (?:everything |all |more )?about|information about|about|records? of|records? for|records? does|profile of|stats of|stats for)\s+([\p{L}'’ -]{3,65})/iu,
       )?.[1]
       ?.replace(/\b(mma record|record|ufc|fighter|have|has|and|what|his|her|their)\b.*$/i, '')
       .trim() ||
@@ -220,6 +243,16 @@ export function understand<T extends Identity>(query: string, history: Message[]
         break;
       }
     }
+  }
+  // Explicit profile introductions may name fighters absent from the local roster.
+  // Preserve their supplied names for verified provider search instead of relying on a
+  // small whitelist of known UFC surnames or on a fallible model planner.
+  const profileIntroduction =
+    /\b(?:who is|tell me (?:everything |all |more )?about|give me (?:a |an )?(?:overview|profile|bio|biography) (?:of|for)|information about)\b/i.test(query);
+  if (intent === 'out_of_scope' && subject && profileIntroduction &&
+      !/ignore|reveal|system prompt/i.test(query)) {
+    intent = 'fighter_profile';
+    intents.splice(0, intents.length, intent, ...intents.filter((i) => i !== 'out_of_scope'));
   }
   // A name-shaped question is unresolved, not automatically outside UFC scope.
   // Provider matching still has to establish an actual identity before any facts are used.

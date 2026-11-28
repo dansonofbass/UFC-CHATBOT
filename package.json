@@ -4,6 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "directory:seed": "tsx scripts/seed-fighter-directory.ts",
+    "directory:diagnose": "tsx scripts/diagnose-fighter.ts",
+    "directory:benchmark": "tsx scripts/benchmark-directory.ts",
+    "directory:test:db": "tsx scripts/test-fighter-directory-db.ts",
+    "test:preview:research": "tsx scripts/smoke-preview-research.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
