@@ -18,8 +18,38 @@ let pending: Promise<boolean> | undefined;
 export const fighterNameIndexCount = () => roster.length;
 export const fighterNameIndexKey = () => key;
 
+// Small, bounded edit distance for full-name corrections. Do not resolve
+// identities from an isolated common forename.
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 0; i < a.length; i++) {
+    const next = [i + 1];
+    for (let j = 0; j < b.length; j++)
+      next.push(Math.min(next[j] + 1, row[j + 1] + 1, row[j] + Number(a[i] !== b[j])));
+    row = next;
+  }
+  return row[b.length];
+}
+
 export function recognizeFighterName(input: string): { name: string; source: string } | undefined {
   if (input.trim().length < 5 || input.length > 130) return;
+  // Score a surname typo only when the given name is also present and exact.
+  // This fixes `Charles Oleviera` while avoiding unrelated `Charles Radtke`.
+  const words = normalize(input).split(' ');
+  const fuzzy = roster.flatMap((fighter) => {
+    const tokens = normalize(fighter.name).split(' ');
+    if (tokens.length !== 2 || tokens[1].length < 7) return [];
+    let best = 99;
+    for (let i = 0; i < words.length - 1; i++) {
+      if (words[i] !== tokens[0] || words[i + 1].length < 7) continue;
+      best = Math.min(best, editDistance(words[i + 1], tokens[1]));
+    }
+    return best > 0 && best <= 3
+      ? [{ fighter, edits: best }]
+      : [];
+  }).sort((a, b) => a.edits - b.edits);
+  if (fuzzy.length && (!fuzzy[1] || fuzzy[0].edits < fuzzy[1].edits))
+    return { name: fuzzy[0].fighter.name, source: fuzzy[0].fighter.referenceUrl };
   const found = candidates(input, roster);
   const best = found[0];
   if (best && best.confidence >= 0.9 &&
