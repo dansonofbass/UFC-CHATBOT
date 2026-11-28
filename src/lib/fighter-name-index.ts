@@ -58,10 +58,10 @@ export function recognizeFighterName(input: string): { name: string; source: str
   // A short single-name mention is accepted ONLY when the token belongs to
   // exactly one roster entry. This also supports natural queries such as
   // "tell me about merab records" without a per-fighter hardcoded rule.
-  const words = normalize(input).split(' ').filter((word) => word.length >= 5);
+  const eligibleWords = words.filter((word) => word.length >= 5);
   const matches = roster.filter((fighter) => {
     const tokens = normalize(fighter.name).split(' ');
-    return words.some((word) => tokens.includes(word));
+    return eligibleWords.some((word) => tokens.includes(word));
   });
   return matches.length === 1
     ? { name: matches[0].name, source: matches[0].referenceUrl }
