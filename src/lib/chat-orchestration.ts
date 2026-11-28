@@ -7,6 +7,7 @@ import { retrievalConfig } from './retrieval-config';
 import { retrieve } from './retrieval';
 import { classify, resolveIntent } from './router';
 import { educationalQuestion } from './chat-strategy';
+import { candidates } from './understanding';
 import { ensureFighterNameIndexStored, recognizeFighterName } from './fighter-name-index';
 
 export async function prepareChat(
@@ -25,16 +26,21 @@ export async function prepareChat(
   let plan = await queryPlan(query, history, items, signal);
   const indexed = !educational && !plan.ambiguous ? recognizeFighterName(query) : undefined;
   if (indexed && !/ignore|reveal|system prompt/i.test(query) && plan.intent !== 'fighter_comparison') {
-    // Canonicalize the SEARCH term, not the verified fighter ID or facts.
-    // A name not yet in the structured roster can still reach UFCalendar.
+    // Reconcile identities against the FULL canonical name. A weak match on
+    // "Charles" must never allow "Charles Radtke" to answer a request for
+    // "Charles Oliveira". Index numeric IDs are never provider IDs.
+    const strong = candidates(indexed.name, items).filter((x) => x.confidence >= 0.9);
+    const verified = strong.length === 1 ? [strong[0].fighter] : [];
+    const intent = ['unknown', 'out_of_scope'].includes(plan.intent)
+      ? classify(`UFC ${query}`, [], [indexed.name])
+      : plan.intent;
     plan = {
       ...plan,
-      intent: ['unknown', 'out_of_scope'].includes(plan.intent)
-        ? classify(`UFC ${query}`, [], [indexed.name])
-        : plan.intent,
-      intents: ['unknown', 'out_of_scope'].includes(plan.intent)
-        ? [classify(`UFC ${query}`, [], [indexed.name])]
-        : plan.intents,
+      intent,
+      intents: ['unknown', 'out_of_scope'].includes(plan.intent) ? [intent] : plan.intents,
+      fighters: verified,
+      candidates: strong,
+      ambiguous: strong.length > 1,
       subject: indexed.name,
       subjects: [indexed.name],
     };
