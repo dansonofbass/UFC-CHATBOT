@@ -4,18 +4,18 @@ import { db, checked } from './db';
 import { consume, internalBudgetScope } from './security';
 import { retrievalConfig } from './retrieval-config';
 import { cachedProvider } from './provider-cache';
-import { saveFighter } from './ingestion';
-import { fighterSchema } from './schemas';
 import { loadProviderSettings, dataKey } from './provider-settings';
+import { pipelineDiagnostic } from './pipeline-diagnostics';
 
 // One shared account bucket and quota block across ingestion and request-time retrieval.
-export function liveProvider(signal: AbortSignal) {
+export function liveProvider(signal: AbortSignal, requestId = 'internal') {
   let attempts = 0;
   const client = db(true);
   let provider: UFCalendar | undefined;
   const reserve = async () => {
     if (!client || attempts >= retrievalConfig().CHAT_PROVIDER_REQUEST_LIMIT)
       throw new Error('Retrieval request budget unavailable');
+    attempts++; // Reserve synchronously so concurrent tools cannot exceed the cap.
     const now = new Date(),
       month = now.toISOString().slice(0, 7);
     const expiry = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
@@ -58,7 +58,6 @@ export function liveProvider(signal: AbortSignal) {
       ))
     )
       throw new Error('Retrieval daily limit');
-    attempts++;
   };
   const selectedProvider = async () => {
     if (!provider) {
@@ -74,31 +73,29 @@ export function liveProvider(signal: AbortSignal) {
     return provider;
   };
   return async <T>(path: string, schema: z.ZodType<T>): Promise<T> => {
+    const started = performance.now();
+    let network = false;
     try {
-      return await cachedProvider(
+      const value = await cachedProvider(
         path,
         schema,
         async () => {
+          network = true;
           const result = await (
             await selectedProvider()
           ).request(path, schema, AbortSignal.timeout(20000));
-          if (
-            /^\/fighters\/[^/?]+(?:\?include=credentials)?$/.test(path) &&
-            result &&
-            typeof result === 'object' &&
-            'data' in result
-          ) {
-            const fighter = fighterSchema.safeParse(result.data);
-            if (fighter.success)
-              await saveFighter(fighter.data, `https://api.ufcalendar.com/v1${path}`).catch(
-                () => undefined,
-              );
-          }
           return result;
         },
         signal,
       );
+      pipelineDiagnostic(requestId, 'ufcalendar', { provider: 'ufcalendar', cacheHit: !network,
+        httpStatus: 200, latencyMs: Math.round(performance.now() - started),
+        ...(provider ? { slot: provider.status().find((slot) => slot.active)?.slot } : {}) });
+      return value;
     } catch (error) {
+      pipelineDiagnostic(requestId, 'ufcalendar', { provider: 'ufcalendar', status: 'error',
+        httpStatus: error instanceof ProviderError ? error.status : 0,
+        latencyMs: Math.round(performance.now() - started) });
       if (client && error instanceof ProviderError && error.code === 'rate_limited') {
         await client.from('query_cache').upsert({
           key: 'ufcalendar:rate-block',

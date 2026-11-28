@@ -18,7 +18,7 @@ const searchSchema = envelope(
     ),
   }),
 );
-export async function eventEvidence(subject: string, signal: AbortSignal): Promise<Evidence> {
+export async function eventEvidence(subject: string, signal: AbortSignal, requestId = 'internal'): Promise<Evidence> {
   const matches = (title: string) => {
     const label = subject.toLowerCase().replace(/\s+/g, ' ').trim();
     return new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(title);
@@ -33,7 +33,7 @@ export async function eventEvidence(subject: string, signal: AbortSignal): Promi
       deterministic: `Which event do you mean: ${selected.map((e) => e.title).join(', ')}?`,
       cacheTtlMs: 0,
     };
-  const get = liveProvider(signal);
+  const get = liveProvider(signal, requestId);
   if (
     retrievalConfig().CHAT_LIVE_RETRIEVAL_ENABLED === 'true' &&
     (!selected.length ||

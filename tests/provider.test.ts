@@ -18,7 +18,7 @@ describe('UFCalendar credential manager — mocked network', () => {
     expect(JSON.stringify(p.status())).not.toContain('test-fixture');
     expect(p.status()[1].health).toBe('healthy');
   });
-  it('fails over once on recoverable server failures', async () => {
+  it('retries recoverable server failures on the selected slot only', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('', { status: 503 }))
@@ -26,7 +26,8 @@ describe('UFCalendar credential manager — mocked network', () => {
     const p = new UFCalendar(fetcher, keys);
     await p.request('/events', schema);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(p.status()[1].active).toBe(true);
+    expect(p.status()[0].active).toBe(true);
+    expect(fetcher.mock.calls[1][1]?.headers).toEqual(fetcher.mock.calls[0][1]?.headers);
   });
   it('never rotates or retries quota exhaustion', async () => {
     const fetcher = vi

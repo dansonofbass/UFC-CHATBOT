@@ -1,10 +1,22 @@
 import { z } from 'zod';
 import { candidates, type understand } from './understanding';
-import { recognizeFighterName } from './fighter-name-index';
+import { recognizeDirectoryName, rememberProviderIdentity, searchFighters } from './fighter-directory';
+import { normalize } from './understanding';
+import { understand as planFighter } from './understanding';
+import type { Message } from './router';
+import { saveFighter } from './ingestion';
 import { envelope, fighterSchema, identitySchema, type Fighter } from './schemas';
 import { ProviderError } from './ufcalendar';
 
 type Get = <T>(path: string, schema: z.ZodType<T>) => Promise<T>;
+export async function resolveFighter(query: string, conversationContext: {
+  history: Message[]; directory: Fighter[]; get: Get; live?: boolean; signal?: AbortSignal;
+}) {
+  const text = z.string().trim().min(1).max(2500).parse(query);
+  conversationContext.signal?.throwIfAborted();
+  return resolveFighterEvidence(planFighter(text, conversationContext.history, conversationContext.directory),
+    conversationContext.live ?? true, conversationContext.get, conversationContext.signal);
+}
 export function failureCategory(error: unknown) {
   if (error instanceof ProviderError) return error.code;
   if (error instanceof z.ZodError) return 'invalid_source_data';
@@ -16,6 +28,7 @@ export async function resolveFighterEvidence(
   plan: ReturnType<typeof understand<Fighter>>,
   live: boolean,
   get: Get,
+  signal?: AbortSignal,
 ) {
   let selected = [...plan.fighters];
   const missing: string[] = [];
@@ -42,12 +55,16 @@ export async function resolveFighterEvidence(
   };
   const names = plan.subjects.length ? plan.subjects : plan.subject ? [plan.subject] : [];
   for (const name of names.slice(0, 3)) {
+    signal?.throwIfAborted();
     if (candidates(name, selected).length) continue;
     // Canonical names come from a names-only index. Never reuse index row
     // numbers as provider fighter IDs or treat index entries as verified facts.
-    const lookupName = recognizeFighterName(name)?.name || name;
+    const lookupName = (await recognizeDirectoryName(name, signal))?.name || name;
     try {
-      let result = await get(
+      const stored = (await searchFighters(lookupName, signal).catch(() => [])).filter((row) =>
+        row.normalized_name === normalize(lookupName) && row.identity_status === 'verified' && row.provider_id && row.provider_slug);
+      let result = stored.length === 1 ? { data: [{ id: stored[0].provider_id!, name: stored[0].canonical_name,
+        slug: stored[0].provider_slug!, nickname: null, nationality: null }] } : await get(
         `/fighters?org=ufc&q=${encodeURIComponent(lookupName)}&limit=10`,
         envelope(z.array(identitySchema)),
       );
@@ -78,7 +95,11 @@ export async function resolveFighterEvidence(
         continue;
       }
       const detail = await profile(matches[0].fighter.id);
-      if (detail.data.id !== matches[0].fighter.id) throw new Error('Identity mismatch');
+      if (detail.data.id !== matches[0].fighter.id ||
+          !candidates(matches[0].fighter.name, [detail.data]).some((m) => m.confidence >= 0.9))
+        throw new Error('Identity mismatch');
+      await rememberProviderIdentity(detail.data.name, detail.data.id, detail.data.slug).catch(() => undefined);
+      await saveFighter(detail.data, `https://api.ufcalendar.com/v1/fighters/${detail.data.id}`).catch(() => undefined);
       selected.push({
         ...detail.data,
         source_url: 'https://www.ufcalendar.com',
@@ -100,7 +121,9 @@ export async function resolveFighterEvidence(
       continue;
     try {
       const result = await profile(fighter.id, true);
-      if (result.data.id !== fighter.id) throw new Error('Identity mismatch');
+      if (result.data.id !== fighter.id || !candidates(fighter.name, [result.data]).some((m) => m.confidence >= 0.9))
+        throw new Error('Identity mismatch');
+      await saveFighter(result.data, `https://api.ufcalendar.com/v1/fighters/${fighter.id}`).catch(() => undefined);
       selected = selected.map((f) =>
         f.id === fighter.id
           ? {

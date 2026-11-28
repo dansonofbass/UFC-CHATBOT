@@ -213,7 +213,7 @@ describe('intelligent evidence pipeline — synthetic integrations', () => {
     vi.stubEnv('CHAT_LIVE_RETRIEVAL_ENABLED', 'true');
     request
       .mockResolvedValueOnce({ data: [event] })
-      .mockResolvedValueOnce({ data: { ...event, card: [] } });
+      .mockResolvedValueOnce({ data: { ...event, card: [] }, meta: {} });
     const r = await intelligentRetrieve('What happened at the latest UFC event?', [], [], signal());
     expect(request.mock.calls.map((c) => c[0])).toEqual([
       '/events?org=ufc&status=completed&order=desc&limit=1',

@@ -55,11 +55,14 @@ export class UFCalendar {
     this.active = slot;
   }
   async request<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     if (!/^\/(events|fighters|fights|rankings\/ufc|search|usage)(\/|\?|$)/.test(path))
+      throw new Error('Unsupported provider path');
+    if (path.includes('..') || path.includes('\\') || /%2e|%2f|%5c/i.test(path))
       throw new Error('Unsupported provider path');
     if (this.exhausted) throw new ProviderError(429, 'quota_exceeded');
     const preferred = this.credentials.find((c) => c.slot === this.active);
-    const ordered = [preferred, ...this.credentials.filter((c) => c !== preferred)].filter(
+    const ordered = [preferred].filter(
       (c): c is Credential => !!c,
     );
     for (const c of ordered) {
@@ -89,7 +92,8 @@ export class UFCalendar {
               },
               250 + Math.floor(Math.random() * 250),
             );
-            options.signal.addEventListener('abort', abort, { once: true });
+            if (options.signal.aborted) abort();
+            else options.signal.addEventListener('abort', abort, { once: true });
           });
           options.signal.throwIfAborted();
           await this.beforeRequest?.();
@@ -118,11 +122,11 @@ export class UFCalendar {
           }
           if (r.status === 401) {
             c.health = 'unauthorized';
-            continue;
+            throw new ProviderError(401, 'unauthorized');
           }
           if (r.status >= 500) {
             c.health = 'unavailable';
-            continue;
+            throw new ProviderError(r.status, 'source_unavailable');
           }
           throw new ProviderError(r.status, name);
         }
@@ -134,6 +138,9 @@ export class UFCalendar {
         if (error instanceof ProviderError || error instanceof z.ZodError || signal?.aborted)
           throw error;
         c.health = 'unavailable';
+        if (error instanceof DOMException && error.name === 'TimeoutError')
+          throw new ProviderError(408, 'timeout');
+        throw new ProviderError(503, 'network_error');
       }
     }
     throw new ProviderError(503, 'no_healthy_credential');

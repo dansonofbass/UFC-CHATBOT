@@ -44,6 +44,11 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
     </div>
     <AdminProviderSettings />
     <section className="panel" style={{ padding: 24, marginTop: 24 }}>
+      <h2>Research pipeline diagnostics</h2>
+      <p>Inspect recent request stages, identity IDs, latency, and source availability. Provider probes are not run automatically.</p>
+      <a className="button button-secondary" href="/api/admin/diagnostics" target="_blank" rel="noreferrer">Open private diagnostics</a>
+    </section>
+    <section className="panel" style={{ padding: 24, marginTop: 24 }}>
       <h2>Recent synchronization jobs</h2>
       <div style={{ overflowX: 'auto' }}><table className="data-table"><thead><tr><th>Job</th><th>Status</th><th>Requests</th><th>Finished</th></tr></thead><tbody>
         {(runs || []).map((r, i) => <tr key={i}><td>{r.kind}</td><td>{r.status}{r.error_code ? ` (${r.error_code})` : ''}</td><td>{r.requests}</td><td>{r.finished_at || 'In progress'}</td></tr>)}

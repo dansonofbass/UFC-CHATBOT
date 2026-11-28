@@ -73,6 +73,9 @@ export async function POST(request: Request) {
         })
       : [];
     let generate = !!evidence.text && selectedProviders.length > 0;
+    if (selectedProviders[0]) chatDiagnostic(requestId, 'ai_selection', {
+      provider: selectedProviders[0].name, slot: selectedProviders[0].slot,
+    });
     if (generate) {
       const reserved = await reserveAI(
         Buffer.byteLength(evidence.text + JSON.stringify(messages), 'utf8'),
@@ -148,6 +151,7 @@ export async function POST(request: Request) {
         'Content-Type': 'application/x-ndjson',
         'Cache-Control': 'no-store',
         'X-Accel-Buffering': 'no',
+        'X-Request-Id': requestId,
       },
     });
   } catch {

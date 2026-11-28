@@ -8,7 +8,8 @@ import { retrieve } from './retrieval';
 import { classify, resolveIntent } from './router';
 import { educationalQuestion } from './chat-strategy';
 import { candidates } from './understanding';
-import { ensureFighterNameIndexStored, recognizeFighterName } from './fighter-name-index';
+import { recognizeDirectoryName, ambiguousDirectoryNames } from './fighter-directory';
+import { pipelineDiagnostic } from './pipeline-diagnostics';
 
 export async function prepareChat(
   query: string,
@@ -19,12 +20,20 @@ export async function prepareChat(
   if (retrievalConfig().CHAT_INTELLIGENCE_ENABLED !== 'true')
     return retrieve(query, history, resolveIntent(query, history));
   const educational = educationalQuestion(query);
-  // Names-only roster persistence is idempotent and does not contact UFCalendar.
-  // A storage problem must not stop chat from using its bundled name index.
-  if (!educational) await ensureFighterNameIndexStored();
+  const started = performance.now();
   const items = educational ? [] : await directory(signal).catch(() => []);
   let plan = await queryPlan(query, history, items, signal);
-  const indexed = !educational ? recognizeFighterName(query) : undefined;
+  if (!educational && plan.intent !== 'fighter_comparison' && !/\b(and|versus|vs)\b/i.test(query)) {
+    const ambiguousNames = await ambiguousDirectoryNames(query, signal);
+    if (ambiguousNames.length > 1) {
+      chatDiagnostic(requestId || 'internal', 'identity', { method: 'clarification', candidateCount: ambiguousNames.length });
+      return {
+      text: '', citations: [], cacheTtlMs: 0,
+      deterministic: `Which fighter do you mean: ${ambiguousNames.join(', ')}?`,
+      };
+    }
+  }
+  const indexed = !educational ? await recognizeDirectoryName(query, signal) : undefined;
   if (indexed && !/ignore|reveal|system prompt/i.test(query) && plan.intent !== 'fighter_comparison') {
     // Reconcile identities against the FULL canonical name. A weak match on
     // "Charles" must never allow "Charles Radtke" to answer a request for
@@ -52,6 +61,9 @@ export async function prepareChat(
     topic: plan.topic || '',
     ambiguous: plan.ambiguous,
     educational: plan.educational,
+    candidateCount: plan.candidates.length,
+    confidenceBand: plan.candidates[0]?.confidence === 1 ? 'exact' : (plan.candidates[0]?.confidence || 0) >= 0.9 ? 'strong' : plan.candidates.length ? 'partial' : 'unresolved',
+    latencyMs: Math.round(performance.now() - started),
   });
   if (plan.intent === 'out_of_scope')
     return {
@@ -61,7 +73,7 @@ export async function prepareChat(
       deterministic:
         'I can help with UFC fighters, events, fight history, and MMA concepts. What would you like to explore?',
     };
-  if (plan.educational) return intelligentRetrieve(query, history, items, signal, plan);
+  if (plan.educational) return intelligentRetrieve(query, history, items, signal, plan, requestId);
   return cachedEvidence(query, JSON.stringify(history), () =>
     intelligentRetrieve(
       query,
@@ -69,6 +81,7 @@ export async function prepareChat(
       items,
       AbortSignal.any([signal, AbortSignal.timeout(25000)]),
       plan,
+      requestId,
     ),
   );
 }
@@ -79,5 +92,5 @@ export function chatDiagnostic(
   fields: Record<string, string | number | boolean>,
 ) {
   // Deliberately excludes raw messages, provider errors and credentials.
-  console.info(JSON.stringify({ component: 'chat', requestId, stage, ...fields }));
+  pipelineDiagnostic(requestId, stage, fields);
 }

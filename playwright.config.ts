@@ -1,4 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
+export const isolatedTestEnvironment = {
+  NEXT_PUBLIC_SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '', SUPABASE_SECRET_KEY: '',
+  GROQ_API_KEY: '', GROQ_API_KEY_2: '', OPENROUTER_API_KEY: '', OPENROUTER_API_KEY_2: '',
+  UFCALENDAR_API_KEY_1: '', UFCALENDAR_API_KEY_2: '', UFCALENDAR_API_KEY_3: '',
+  ADMIN_SESSION_SECRET: process.env.ADMIN_BROWSER_TEST_SECRET || 'research-browser-fixture-secret',
+};
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
@@ -14,9 +20,10 @@ export default defineConfig({
     { name: 'narrow', use: { viewport: { width: 320, height: 740 }, browserName: 'chromium' } },
   ],
   webServer: {
-    command: 'npm run start',
+    command: 'node node_modules/next/dist/bin/next start',
     url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     timeout: 60000,
+    env: isolatedTestEnvironment,
   },
 });

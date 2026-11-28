@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import base from './playwright.config';
+import base, { isolatedTestEnvironment } from './playwright.config';
 export default defineConfig({
   ...base,
   testMatch: '**/admin-provider-settings.spec.ts',
@@ -10,6 +10,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 60000,
     env: {
+      ...isolatedTestEnvironment,
       ADMIN_SESSION_SECRET:
         process.env.ADMIN_BROWSER_TEST_SECRET || 'provider-settings-browser-fixture-secret',
     },

@@ -7,6 +7,7 @@ import { historySummary } from './history-summary';
 import { fighterFacts } from './fighter-evidence';
 import { synthesisEvidence } from './chat-strategy';
 import { resolveFighterEvidence } from './fighter-resolution';
+import { researchTools } from './research-tools';
 import { db, checked } from './db';
 import { fighters, events, news, rankings } from './data';
 import { understand } from './understanding';
@@ -15,7 +16,6 @@ import { liveProvider, webSearch } from './live-retrieval';
 import {
   fighterSchema,
   eventSchema,
-  rankingSchema,
   historySchema,
   fightSchema,
   fightStatSchema,
@@ -82,9 +82,10 @@ export async function intelligentRetrieve(
   items: Fighter[],
   signal: AbortSignal,
   preparedPlan?: ReturnType<typeof understand<Fighter>>,
+  requestId = 'internal',
 ): Promise<Evidence> {
   const plan = preparedPlan || understand(query, history, items);
-  if (plan.eventSubject) return eventEvidence(plan.eventSubject, signal);
+  if (plan.eventSubject) return eventEvidence(plan.eventSubject, signal, requestId);
   if (isGeneralStatisticsQuestion(query) || plan.educational) {
     const docs = await retrieveKnowledge(query, signal);
     return {
@@ -134,10 +135,11 @@ export async function intelligentRetrieve(
     citations.push(citation);
     return true;
   };
-  const provider = liveProvider(signal);
+  const provider = liveProvider(signal, requestId);
   const live = retrievalConfig().CHAT_LIVE_RETRIEVAL_ENABLED === 'true';
-  const resolution = await resolveFighterEvidence(plan, live, provider);
+  const resolution = await resolveFighterEvidence(plan, live, provider, signal);
   selected = resolution.selected;
+  const tools = researchTools(provider, signal, selected, history);
   missing.push(...resolution.missing);
   uncertain = resolution.missing.length > 0;
   if (resolution.clarification)
@@ -383,15 +385,12 @@ export async function intelligentRetrieve(
                 );
             }
             if (!stats.length && live) {
-              const result = await provider(
-                `/fights/${bouts[0].id}/stats`,
-                envelope(z.array(fightStatSchema)),
-              );
+              const result = await tools.getFightStatistics.run({ fightId: bouts[0].id, fighterId: selected[0].id });
               add(
                 'Verified fight statistics',
                 { fight_id: bouts[0].id, fighters: result.data },
                 'https://www.ufcalendar.com',
-                new Date().toISOString(),
+                result.meta.fetched_at || new Date().toISOString(),
                 'ufcalendar',
               );
             }
@@ -399,15 +398,17 @@ export async function intelligentRetrieve(
         }
         if (!historyFound && live && intent !== 'fight_statistics')
           for (const f of selected.slice(0, 2)) {
-            const result = await provider(
-              `/fighters/${f.id}/history`,
-              envelope(z.array(historySchema)),
-            );
+            const result = await tools.getFighterHistory.run({ fighterId: f.id });
+            const observed = result.meta.fetched_at || new Date().toISOString();
+            if (!fresh(observed, 15 * 60000)) {
+              uncertain = true;
+              missing.push('Historical snapshot retained during a source outage; current completeness is unverified.');
+            }
             add(
               `${f.name} career history`,
               { rows: result.data, summary: historySummary(result.data) },
               'https://www.ufcalendar.com',
-              new Date().toISOString(),
+              observed,
               'ufcalendar',
             );
           }
@@ -444,7 +445,7 @@ export async function intelligentRetrieve(
             updated_at: result.meta?.fetched_at || new Date().toISOString(),
           }));
           if (list[0] && intent !== 'upcoming_event') {
-            const detail = await provider(`/events/${list[0].id}`, envelope(eventSchema));
+            const detail = await tools.getEventDetails.run({ eventId: list[0].id });
             if (detail.data.id !== list[0].id || detail.data.status !== 'completed')
               throw new Error('Event mismatch');
             list = [{ ...list[0], ...detail.data }];
@@ -487,7 +488,7 @@ export async function intelligentRetrieve(
           (!r || !fresh(r.updated_at, ttl(intent)) || !fresh(r.snapshot_date, 7 * 86400000)) &&
           live
         ) {
-          const result = await provider('/rankings/ufc', envelope(rankingSchema));
+          const result = await tools.getRankings.run({});
           r = {
             ...result.data,
             source_url: 'https://www.ufcalendar.com',
