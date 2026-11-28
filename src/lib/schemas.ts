@@ -16,6 +16,42 @@ export const recordSchema = z.object({
   scope: z.string(),
 });
 export const fighterSchema = identitySchema.extend({
+  credentials: z
+    .object({
+      credentials: z.array(
+        z.object({
+          kind: z.string(),
+          discipline: z.string().nullable(),
+          competition: z.string().nullable(),
+          placement: z.string().nullable(),
+          rank: z.string().nullable(),
+          year: z.number().int().nullable(),
+          detail: z.unknown(),
+          note: z.string().nullable(),
+          sources: z.array(z.url()),
+          confidence: z.enum(['confirmed', 'reported']),
+        }),
+      ),
+      affiliations: z.array(
+        z.object({
+          kind: z.string(),
+          name: z.string(),
+          role: z.string().nullable(),
+          status: z.string().nullable(),
+          is_primary: z.boolean(),
+          location: z.string().nullable(),
+          gym: z.string().nullable(),
+          discipline: z.string().nullable(),
+          relationship: z.string().nullable(),
+          as_of: z.string().nullable(),
+          period: z.string().nullable(),
+          note: z.string().nullable(),
+          sources: z.array(z.url()),
+          confidence: z.enum(['confirmed', 'reported']),
+        }),
+      ),
+    })
+    .optional(),
   height_inches: z.number().nullable().optional(),
   weight_lbs: z.number().nullable().optional(),
   reach_inches: z.number().nullable().optional(),
@@ -24,6 +60,24 @@ export const fighterSchema = identitySchema.extend({
   team: z.string().nullable().optional(),
   birthplace: z.string().nullable().optional(),
   records: z.record(z.string(), recordSchema).optional(),
+  career_stats: z
+    .array(
+      z.object({
+        scope: z.string(),
+        source: z.string(),
+        record: z.string().nullable(),
+        slpm: z.string().nullable(),
+        sapm: z.string().nullable(),
+        str_acc: z.string().nullable(),
+        str_def: z.string().nullable(),
+        td_avg: z.string().nullable(),
+        td_acc: z.string().nullable(),
+        td_def: z.string().nullable(),
+        sub_avg: z.string().nullable(),
+        updated_at: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
   stats: z
     .object({
       slpm: z.string().nullable(),
@@ -129,6 +183,7 @@ export const envelope = <T extends z.ZodType>(schema: T) =>
     data: schema,
     meta: z
       .object({
+        fetched_at: z.string().optional(),
         pagination: z
           .object({ next_cursor: z.string().nullable(), has_more: z.boolean() })
           .optional(),
