@@ -24,7 +24,7 @@ export async function prepareChat(
   if (!educational) await ensureFighterNameIndexStored();
   const items = educational ? [] : await directory(signal).catch(() => []);
   let plan = await queryPlan(query, history, items, signal);
-  const indexed = !educational && !plan.ambiguous ? recognizeFighterName(query) : undefined;
+  const indexed = !educational ? recognizeFighterName(query) : undefined;
   if (indexed && !/ignore|reveal|system prompt/i.test(query) && plan.intent !== 'fighter_comparison') {
     // Reconcile identities against the FULL canonical name. A weak match on
     // "Charles" must never allow "Charles Radtke" to answer a request for
