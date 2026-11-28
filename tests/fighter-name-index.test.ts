@@ -9,6 +9,8 @@ describe('names-only historical UFC fighter index', () => {
     expect(recognizeFighterName('Tell me about Khabib Nurmagomedov')?.name).toBe('Khabib Nurmagomedov');
     expect(recognizeFighterName('Merab')?.name).toBe('Merab Dvalishvili');
     expect(recognizeFighterName('tell me about merab records')?.name).toBe('Merab Dvalishvili');
+    expect(recognizeFighterName('give me charles oleviera records')?.name).toBe('Charles Oliveira');
+    expect(recognizeFighterName('Charles Oliveira')?.name).toBe('Charles Oliveira');
   });
   it('does not classify arbitrary unknown people or unrelated subjects as UFC fighters', () => {
     expect(recognizeFighterName('Who is Professor Unknown Person?')).toBeUndefined();
