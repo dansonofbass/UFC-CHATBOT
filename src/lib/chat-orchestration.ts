@@ -5,7 +5,7 @@ import { queryPlan } from './model-understanding';
 import { cachedEvidence } from './cache';
 import { retrievalConfig } from './retrieval-config';
 import { retrieve } from './retrieval';
-import { resolveIntent } from './router';
+import { classify, resolveIntent } from './router';
 import { educationalQuestion } from './chat-strategy';
 import { ensureFighterNameIndexStored, recognizeFighterName } from './fighter-name-index';
 
@@ -29,8 +29,12 @@ export async function prepareChat(
     // A name not yet in the structured roster can still reach UFCalendar.
     plan = {
       ...plan,
-      intent: ['unknown', 'out_of_scope'].includes(plan.intent) ? 'fighter_profile' : plan.intent,
-      intents: ['unknown', 'out_of_scope'].includes(plan.intent) ? ['fighter_profile'] : plan.intents,
+      intent: ['unknown', 'out_of_scope'].includes(plan.intent)
+        ? classify(`UFC ${query}`, [], [indexed.name])
+        : plan.intent,
+      intents: ['unknown', 'out_of_scope'].includes(plan.intent)
+        ? [classify(`UFC ${query}`, [], [indexed.name])]
+        : plan.intents,
       subject: indexed.name,
       subjects: [indexed.name],
     };
